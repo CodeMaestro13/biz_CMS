@@ -87,6 +87,20 @@ class Blog_model extends CI_Model
         return $this->cms->where('slug',$slug)->where_in('status',array('published','scheduled'))->where('publish_at <=',date('Y-m-d H:i:s'))->get('blog_posts')->row_array();
     }
 
+    public function related_posts($post_id, $limit=3)
+    {
+        $this->activate_scheduled();
+        return $this->cms->where('id !=',(int)$post_id)->where('status','published')->where('publish_at <=',date('Y-m-d H:i:s'))->order_by('publish_at','DESC')->limit((int)$limit)->get('blog_posts')->result_array();
+    }
+
+    public function adjacent_posts($post)
+    {
+        $this->activate_scheduled();
+        $previous=$this->cms->where('status','published')->where('publish_at <',$post['publish_at'])->order_by('publish_at','DESC')->limit(1)->get('blog_posts')->row_array();
+        $next=$this->cms->where('status','published')->where('publish_at >',$post['publish_at'])->order_by('publish_at','ASC')->limit(1)->get('blog_posts')->row_array();
+        return array('previous'=>$previous,'next'=>$next);
+    }
+
     public function preview_by_slug($slug,$token)
     {
         return $this->cms->where('slug',$slug)->where('preview_token',$token)->where('status !=','trash')->get('blog_posts')->row_array();

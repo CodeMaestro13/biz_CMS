@@ -84,6 +84,27 @@ class Blog_admin extends CI_Controller
         libxml_clear_errors(); return $out;
     }
 
+    private function store_post_image($field, $shape, $alt_text)
+    {
+        if (empty($_FILES[$field]['tmp_name']) || $_FILES[$field]['error'] === UPLOAD_ERR_NO_FILE) return NULL;
+        if ($_FILES[$field]['error'] !== UPLOAD_ERR_OK) throw new RuntimeException('The '.$shape.' image upload failed.');
+        if ($_FILES[$field]['size'] > 5 * 1024 * 1024) throw new RuntimeException('The '.$shape.' image must be 5 MB or smaller.');
+        $finfo = new finfo(FILEINFO_MIME_TYPE); $mime = $finfo->file($_FILES[$field]['tmp_name']);
+        $exts = array('image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp');
+        if (!isset($exts[$mime])) throw new RuntimeException('The '.$shape.' image must be JPG, PNG, or WebP.');
+        $size = @getimagesize($_FILES[$field]['tmp_name']);
+        if (!$size || !$size[0] || !$size[1]) throw new RuntimeException('The '.$shape.' upload is not a valid image.');
+        $ratio = $size[0] / $size[1];
+        if ($shape === 'square' && ($ratio < 0.90 || $ratio > 1.10)) throw new RuntimeException('The cover image must be square (1:1).');
+        if ($shape === 'landscape' && ($ratio < 1.40 || $ratio > 2.20)) throw new RuntimeException('The landscape image should use a wide ratio such as 16:9.');
+        $name = date('YmdHis').'-'.bin2hex(random_bytes(6)).'.'.$exts[$mime]; $dir = FCPATH.'uploads/blog-media/';
+        if (!is_dir($dir)) mkdir($dir,0755,TRUE);
+        if (!move_uploaded_file($_FILES[$field]['tmp_name'],$dir.$name)) throw new RuntimeException('Could not store the '.$shape.' image.');
+        $path = 'uploads/blog-media/'.$name;
+        $this->Blog_model->add_media(array('file_name'=>$name,'original_name'=>basename($_FILES[$field]['name']),'relative_path'=>$path,'mime_type'=>$mime,'file_size'=>$_FILES[$field]['size'],'alt_text'=>$alt_text,'uploaded_by'=>$this->user()['id'],'created_at'=>date('Y-m-d H:i:s')));
+        return base_url($path);
+    }
+
     public function save()
     {
         $this->require_login(); $this->check_csrf(); $id=(int)$this->input->post('id'); $old=$id?$this->Blog_model->get($id):NULL; if($id&&!$old) show_404();
@@ -96,10 +117,23 @@ class Blog_admin extends CI_Controller
         if($status==='published'&&!$publishAt) $publishAt=date('Y-m-d H:i:s');
         if($status==='scheduled'&&(!$publishAt||strtotime($publishAt)<=time())) { $this->session->set_flashdata('error','Scheduled posts need a future publication time.'); redirect($id?'blog-admin/edit/'.$id:'blog-admin/create'); }
         $excerpt=trim((string)$this->input->post('excerpt',TRUE)); if(!$excerpt) $excerpt=character_limiter(trim(preg_replace('/\s+/',' ',strip_tags($content))),180);
+        $faq=array(); $questions=(array)$this->input->post('faq_question',TRUE); $answers=(array)$this->input->post('faq_answer',TRUE);
+        foreach($questions as $index=>$question) { $question=trim((string)$question); $answer=trim(isset($answers[$index])?(string)$answers[$index]:''); if($question!==''&&$answer!=='') $faq[]=array('question'=>$question,'answer'=>$answer); }
+        $imageAlt=trim((string)$this->input->post('image_alt',TRUE));
+        try {
+            $coverImage=$this->store_post_image('cover_image_file','square',$imageAlt) ?: trim((string)$this->input->post('existing_cover_image',TRUE));
+            $landscapeImage=$this->store_post_image('landscape_image_file','landscape',$imageAlt) ?: trim((string)$this->input->post('existing_landscape_image',TRUE));
+        } catch (RuntimeException $e) {
+            $this->session->set_flashdata('error',$e->getMessage()); redirect($id?'blog-admin/edit/'.$id:'blog-admin/create'); return;
+        }
+        if(in_array($status,array('published','scheduled'),TRUE) && (!$coverImage || !$landscapeImage)) {
+            $this->session->set_flashdata('error','A square cover image and a landscape article image are required before publishing.'); redirect($id?'blog-admin/edit/'.$id:'blog-admin/create'); return;
+        }
         $now=date('Y-m-d H:i:s'); $data=array(
-            'title'=>$title,'slug'=>$slug,'excerpt'=>$excerpt,'content_html'=>$content,
-            'cover_image'=>trim((string)$this->input->post('cover_image',TRUE)),'og_image'=>trim((string)$this->input->post('og_image',TRUE)),
-            'image_alt'=>trim((string)$this->input->post('image_alt',TRUE)),'author_name'=>trim((string)$this->input->post('author_name',TRUE))?:$this->user()['name'],
+            'title'=>$title,'category'=>trim((string)$this->input->post('category',TRUE))?:'Business & Compliance','slug'=>$slug,'excerpt'=>$excerpt,'content_html'=>$content,
+            'toc_text'=>trim((string)$this->input->post('toc_text',TRUE)),'faq_json'=>json_encode($faq,JSON_UNESCAPED_UNICODE),
+            'cover_image'=>$coverImage,'og_image'=>$landscapeImage,
+            'image_alt'=>$imageAlt,'author_name'=>trim((string)$this->input->post('author_name',TRUE))?:$this->user()['name'],
             'seo_title'=>trim((string)$this->input->post('seo_title',TRUE))?:$title,'seo_description'=>trim((string)$this->input->post('seo_description',TRUE))?:$excerpt,
             'seo_keywords'=>trim((string)$this->input->post('seo_keywords',TRUE)),'status'=>$status,'publish_at'=>$publishAt,
             'updated_by'=>$this->user()['id'],'updated_at'=>$now,'legacy_layout'=>0

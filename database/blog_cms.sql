@@ -16,9 +16,12 @@ CREATE TABLE IF NOT EXISTS `cms_users` (
 CREATE TABLE IF NOT EXISTS `blog_posts` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `title` VARCHAR(220) NOT NULL,
+  `category` VARCHAR(120) NOT NULL DEFAULT 'Business & Compliance',
   `slug` VARCHAR(220) NOT NULL,
   `excerpt` TEXT NULL,
   `content_html` LONGTEXT NOT NULL,
+  `toc_text` LONGTEXT NULL,
+  `faq_json` LONGTEXT NULL,
   `cover_image` VARCHAR(500) NULL,
   `og_image` VARCHAR(500) NULL,
   `image_alt` VARCHAR(255) NULL,
